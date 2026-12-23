@@ -510,4 +510,86 @@ describe('Tomato Live Backend Integration & Dispatch Race Suite', () => {
     expect(rateLimitedResponse!.body.error.code).toBe('RATE_LIMIT_EXCEEDED');
     expect(rateLimitedResponse!.headers['x-ratelimit-limit']).toBe('30');
   });
+
+  it('M2 & M4: Full delivery lifecycle frees rider capacity and blocks post-pickup cancellation', async () => {
+    const actors = await createTestActors({ riders: 1, restaurants: 1, customers: 1, riderCapacity: 1 });
+    const rider = actors.riders[0];
+    const rest = actors.restaurants[0];
+    const cust = actors.customers[0];
+
+    await request(app)
+      .post(`/api/riders/${rider.id}/location`)
+      .set('Authorization', `Bearer ${rider.token}`)
+      .send({ lat: rest.lat, lng: rest.lng });
+
+    // Place and dispatch Order 1
+    const o1 = await placeAndPayOrder(cust.token, rest.id, 'lifecycle-1');
+    await request(app)
+      .post(`/api/orders/${o1.id}/status`)
+      .set('Authorization', `Bearer ${rest.token}`)
+      .send({ status: 'READY' });
+    await dispatchWorker.tick();
+
+    const off1 = await request(app)
+      .get(`/api/riders/${rider.id}/offers`)
+      .set('Authorization', `Bearer ${rider.token}`);
+    expect(off1.body.offers).toHaveLength(1);
+
+    const acc1 = await request(app)
+      .post(`/api/riders/${rider.id}/offers/${off1.body.offers[0].offer_id}/accept`)
+      .set('Authorization', `Bearer ${rider.token}`);
+    expect(acc1.status).toBe(200);
+    expect(store.riders.get(rider.id)!.activeOrdersCount).toBe(1);
+
+    // Order 2 becomes READY while single rider is at max capacity (1/1) -> must NOT exceed capacity
+    const o2 = await placeAndPayOrder(cust.token, rest.id, 'lifecycle-2');
+    await request(app)
+      .post(`/api/orders/${o2.id}/status`)
+      .set('Authorization', `Bearer ${rest.token}`)
+      .send({ status: 'READY' });
+    await dispatchWorker.tick();
+
+    const offersWhileFull = await request(app)
+      .get(`/api/riders/${rider.id}/offers`)
+      .set('Authorization', `Bearer ${rider.token}`);
+    expect(offersWhileFull.body.offers).toHaveLength(0);
+
+    // Rider picks up Order 1 -> customer cannot cancel after PICKED_UP
+    const pickupRes = await request(app)
+      .post(`/api/orders/${o1.id}/status`)
+      .set('Authorization', `Bearer ${rider.token}`)
+      .send({ status: 'PICKED_UP' });
+    expect(pickupRes.status).toBe(200);
+
+    const postPickupCancel = await request(app)
+      .post(`/api/orders/${o1.id}/status`)
+      .set('Authorization', `Bearer ${cust.token}`)
+      .send({ status: 'CANCELLED' });
+    expect(postPickupCancel.status).toBe(409);
+    expect(postPickupCancel.body.error.code).toBe('ILLEGAL_STATE_TRANSITION');
+
+    // Rider delivers Order 1 -> capacity freed (activeOrdersCount === 0), DELIVERED cannot cancel
+    const deliverRes = await request(app)
+      .post(`/api/orders/${o1.id}/status`)
+      .set('Authorization', `Bearer ${rider.token}`)
+      .send({ status: 'DELIVERED' });
+    expect(deliverRes.status).toBe(200);
+    expect(store.riders.get(rider.id)!.activeOrdersCount).toBe(0);
+
+    const postDeliverCancel = await request(app)
+      .post(`/api/orders/${o1.id}/status`)
+      .set('Authorization', `Bearer ${rest.token}`)
+      .send({ status: 'CANCELLED' });
+    expect(postDeliverCancel.status).toBe(409);
+    expect(postDeliverCancel.body.error.code).toBe('ILLEGAL_STATE_TRANSITION');
+
+    // Now freed rider gets Order 2 on next dispatch tick
+    await store.enqueueDispatch(o2.id);
+    await dispatchWorker.tick();
+    const offersAfterDelivery = await request(app)
+      .get(`/api/riders/${rider.id}/offers`)
+      .set('Authorization', `Bearer ${rider.token}`);
+    expect(offersAfterDelivery.body.offers).toHaveLength(1);
+    expect(offersAfterDelivery.body.offers[0].order_id).toBe(o2.id);
+  });
 });
