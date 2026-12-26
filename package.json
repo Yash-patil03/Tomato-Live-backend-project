@@ -10,6 +10,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "simulate": "tsx scripts/simulator.ts",
+    "simulate:300": "tsx scripts/simulator.ts --orders=300",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

@@ -14,8 +14,15 @@ import { dispatchWorker } from '../src/services/dispatchWorker';
 import { store } from '../src/store/dataStore';
 import { signWebhookPayload } from '../src/utils/crypto';
 
-const ORDERS_COUNT = Number(process.env.ORDERS_COUNT || 200);
-const RIDERS_COUNT = Number(process.env.RIDERS_COUNT || 100);
+function readCliNumber(flag: string): number | undefined {
+  const arg = process.argv.find((a) => a.startsWith(`--${flag}=`));
+  if (!arg) return undefined;
+  const val = Number(arg.split('=')[1]);
+  return Number.isFinite(val) && val > 0 ? val : undefined;
+}
+
+const ORDERS_COUNT = readCliNumber('orders') ?? Number(process.env.ORDERS_COUNT || 200);
+const RIDERS_COUNT = readCliNumber('riders') ?? Number(process.env.RIDERS_COUNT || 100);
 const RESTAURANTS_COUNT = Number(process.env.RESTAURANTS_COUNT || 10);
 const CUSTOMERS_COUNT = Number(process.env.CUSTOMERS_COUNT || 40);
 const RIDER_CAPACITY = Number(process.env.SIM_RIDER_CAPACITY || 2);

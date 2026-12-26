@@ -91,3 +91,18 @@ Emitted SSE events:
 
 - **Tools used**: Antigravity coding assistant for initial project scaffolding, TypeScript route/service boilerplate, test harness generation, and documentation drafting.
 - **Human verification & design decisions**: Reviewed and verified all concurrency locking (`acceptOfferAtomically`, PostgreSQL `FOR UPDATE` + deterministic lock ordering), HMAC raw-body verification (`express.json` `verify` hook), 30s offer timeout & 60s offline pruning logic, and ran `npm test` + `npm run simulate` locally to confirm zero double assignments and zero capacity violations.
+
+---
+
+## Walkthrough Quick Reference
+
+1. **How double assignment is prevented**:
+   - Dispatch runs asynchronously in a background queue (`dispatchWorker`), never inside the `POST /api/orders/:id/status` HTTP request.
+   - `createOfferAtomically` ensures at most one active `PENDING` offer per order and checks `activeOrdersCount + pendingOffers < capacity`.
+   - `acceptOfferAtomically` executes inside an exclusive lock / PostgreSQL `BEGIN ... SELECT ... FOR UPDATE ... COMMIT` (locking `dispatch_offers` → `orders` → `riders` in deterministic order) verifying `order.riderId === null` and `rider.activeOrdersCount < rider.capacity`.
+2. **What happens when a rider accepts after the 30s timeout**:
+   - `acceptOfferAtomically` checks `expiresAt <= now`, marks the offer `EXPIRED`, and returns `409 OFFER_EXPIRED`.
+   - The background sweeper expires timed-out offers, logs `dispatch_offer_expired`, excludes that rider for the round, and re-enqueues the order for the next nearest available rider.
+3. **How high-frequency location writes scale**:
+   - 5-second GPS pings write directly to Redis `GEOADD` + `ZADD riders:last_seen` (and in-memory spatial state) in `O(log N)` without hitting PostgreSQL on every ping.
+   - Riders silent for `> 60s` are pruned from the active GEO set; SSE ETA updates are pushed only to customers currently tracking that rider's active orders.
