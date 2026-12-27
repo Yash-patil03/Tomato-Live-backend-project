@@ -75,6 +75,19 @@ describe('Tomato Live Backend Integration & Dispatch Race Suite', () => {
   });
 
   it('M1: Auth, RBAC, validation, consistent error format, and /docs', async () => {
+    const rootRes = await request(app).get('/');
+    expect(rootRes.status).toBe(200);
+    expect(rootRes.body).toMatchObject({
+      status: 'running',
+      docs: '/docs',
+      openapi: '/openapi.json',
+      health: '/health',
+    });
+
+    const healthRes = await request(app).get('/health');
+    expect(healthRes.status).toBe(200);
+    expect(healthRes.body.status).toBe('ok');
+
     const docsRes = await request(app).get('/openapi.json');
     expect(docsRes.status).toBe(200);
     expect(docsRes.body.openapi).toBe('3.0.3');

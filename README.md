@@ -41,6 +41,15 @@ npm run simulate
 ```
 
 OpenAPI interactive docs: `http://localhost:3000/docs`
+System design, Mermaid diagram, data model, and trade-offs: [ARCHITECTURE.md](ARCHITECTURE.md)
+
+### Render Deployment
+
+Configured via [render.yaml](render.yaml) (`healthCheckPath: /health`, `ENABLE_EVAL_HOOKS=true`, `WEBHOOK_SECRET=whsec_aiopen_r2_test`).
+Opening the live Render URL in an incognito window verifies:
+- `GET /` — service status JSON with links to `/docs`, `/openapi.json`, and `/health`
+- `GET /health` — uptime and store readiness check
+- `GET /docs` — interactive Swagger UI
 
 ---
 
